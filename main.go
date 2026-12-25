@@ -6,17 +6,25 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"time"
 
 	"github.com/joho/godotenv"
 )
 
-const photoInterval = 10 * time.Second
+const (
+	photoInterval = 10 * time.Second
+
+	// Large photos need a lot of memory for a moment. Without a limit, Go lets the
+	// leftovers pile up to nearly half of a 1 GB Pi before it cleans up.
+	memoryLimit = 200 << 20
+)
 
 func main() {
 	windowed := flag.Bool("windowed", false, "run in a window, for development")
 	showStats := flag.Bool("stats", false, "log the frame rate every 10 seconds")
 	flag.Parse()
+	debug.SetMemoryLimit(memoryLimit)
 	godotenv.Load() // optional, for development
 
 	// Config and photos live next to the executable.

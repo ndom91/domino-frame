@@ -27,10 +27,14 @@ func decodePhoto(path string, limit image.Point) (*image.RGBA, error) {
 	}
 
 	size := photo.Bounds().Size()
-	if scale := fitScale(size, limit); scale < 1 {
-		size = scaled(size, scale)
+	scale := fitScale(size, limit)
+	if scale >= 1 {
+		// Scaling needs 32 bytes of scratch memory per pixel, so don't scale by 1.
+		out := image.NewRGBA(image.Rectangle{Max: size})
+		draw.Draw(out, out.Bounds(), photo, photo.Bounds().Min, draw.Src)
+		return out, nil
 	}
-	out := image.NewRGBA(image.Rectangle{Max: size})
+	out := image.NewRGBA(image.Rectangle{Max: scaled(size, scale)})
 	draw.CatmullRom.Scale(out, out.Bounds(), photo, photo.Bounds(), draw.Src, nil)
 	return out, nil
 }
