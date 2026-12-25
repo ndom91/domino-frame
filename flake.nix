@@ -11,7 +11,7 @@
       let
         pkgs = nixpkgs.legacyPackages.${system};
 
-        # Cross-compilation target for Pi Zero 2W
+        # Cross-compilation target for Raspberry Pi
         armPkgs = pkgs.pkgsCross.aarch64-multiplatform;
 
         photo-frame-arm = armPkgs.buildGoModule rec {

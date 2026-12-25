@@ -15,6 +15,7 @@ const photoInterval = 10 * time.Second
 
 func main() {
 	windowed := flag.Bool("windowed", false, "run in a window, for development")
+	showStats := flag.Bool("stats", false, "log the frame rate every 10 seconds")
 	flag.Parse()
 	godotenv.Load() // optional, for development
 
@@ -53,5 +54,9 @@ func main() {
 
 	go photos.Run(slideshow.SetPhotos)
 	go heartbeat.Run()
-	NewWindow(slideshow, *windowed).Run()
+
+	pan := os.Getenv("PAN") != "off"
+	if err := NewRenderer(slideshow, pan, *showStats).Run(*windowed); err != nil {
+		log.Fatalf("Display failed: %v", err)
+	}
 }

@@ -1,14 +1,14 @@
 # Deployment
 
-Deploy Domino Frame to a Raspberry Pi Zero 2 W or another ARM64 Linux device running a graphical X session.
+Deploy Domino Frame to a Raspberry Pi 4 or another ARM64 Linux device running a graphical session with X11 or Xwayland.
 
 ## Target dependencies
 
-Install the graphics libraries and `unclutter` on the device:
+Install the graphics libraries on the device:
 
 ```bash
 sudo apt update
-sudo apt install libgl1-mesa-dev libxrandr-dev libxcursor-dev libxinerama-dev libxi-dev libxxf86vm-dev unclutter
+sudo apt install libgl1-mesa-dev libxrandr-dev libxcursor-dev libxinerama-dev libxi-dev libxxf86vm-dev
 ```
 
 The Bluetooth setup service connects to Wi-Fi with `nmcli`, so NetworkManager must be installed and managing the Wi-Fi adapter.
@@ -64,13 +64,12 @@ chmod 600 /path/to/domino-frame/config.json
 
 `config.json` is stored beside the executable. For the documented `/home/pi/domino-frame` installation, its path is `/home/pi/config.json`.
 
-Install the application service and the cursor-hiding service:
+Install the application service:
 
 ```bash
 sudo cp services/domino-frame.service /etc/systemd/system/domino-frame.service
-sudo cp services/unclutter.service /etc/systemd/system/unclutter.service
 sudo systemctl daemon-reload
-sudo systemctl enable --now domino-frame unclutter
+sudo systemctl enable --now domino-frame
 ```
 
 Check the application with:
