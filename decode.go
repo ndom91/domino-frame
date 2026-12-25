@@ -46,3 +46,25 @@ func scaled(size image.Point, factor float64) image.Point {
 		max(1, int(math.Round(float64(size.Y)*factor))),
 	)
 }
+
+// softenEdges fades the outer two pixels of a photo to black. A hard edge would
+// jump from one screen pixel to the next as the photo moves.
+func softenEdges(photo *image.RGBA) {
+	size := photo.Bounds().Size()
+	fade := func(x, y, thirds int) {
+		pixel := photo.Pix[photo.PixOffset(x, y):][:4]
+		for i := range pixel {
+			pixel[i] = uint8(int(pixel[i]) * thirds / 3)
+		}
+	}
+	for ring := range min(2, size.X/2, size.Y/2) {
+		for x := ring; x < size.X-ring; x++ {
+			fade(x, ring, ring+1)
+			fade(x, size.Y-1-ring, ring+1)
+		}
+		for y := ring + 1; y < size.Y-1-ring; y++ {
+			fade(ring, y, ring+1)
+			fade(size.X-1-ring, y, ring+1)
+		}
+	}
+}

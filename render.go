@@ -30,7 +30,7 @@ const (
 // methods from a single goroutine, once per frame.
 type Renderer struct {
 	slideshow *Slideshow
-	overscan  float64 // 0 shows whole photos without a pan
+	pan       bool
 	stats     *frameStats
 
 	screen    image.Point
@@ -44,7 +44,6 @@ type Renderer struct {
 // slide is a photo on screen.
 type slide struct {
 	texture *ebiten.Image
-	place   image.Rectangle // where it sits on screen, which never moves
 	shownAt time.Time
 	reverse bool
 }
@@ -57,10 +56,7 @@ type upload struct {
 }
 
 func NewRenderer(slideshow *Slideshow, pan, showStats bool) *Renderer {
-	r := &Renderer{slideshow: slideshow}
-	if pan {
-		r.overscan = panOverscan
-	}
+	r := &Renderer{slideshow: slideshow, pan: pan}
 	if showStats {
 		r.stats = &frameStats{}
 	}
@@ -127,13 +123,14 @@ func (r *Renderer) step(now time.Time, by int) {
 	// for an earlier one.
 	decoded := make(chan *image.RGBA, 1)
 	r.decoded = decoded
-	limit := scaled(r.screen, (1+r.overscan)*panSupersampling)
+	limit := scaled(r.screen, panSupersampling)
 	go func() {
 		photo, err := decodePhoto(path, limit)
 		if err != nil {
 			log.Printf("Failed to decode %s: %v", path, err)
 			return
 		}
+		softenEdges(photo)
 		decoded <- photo
 	}()
 }
@@ -178,17 +175,8 @@ func (r *Renderer) transition(now time.Time) {
 		return
 	}
 
-	texture := r.uploading.texture
-	size := texture.Bounds().Size()
-	placeSize := scaled(size, fitScale(size, r.screen))
-	corner := r.screen.Sub(placeSize).Div(2)
 	r.outgoing = r.showing
-	r.showing = &slide{
-		texture: texture,
-		place:   image.Rectangle{Min: corner, Max: corner.Add(placeSize)},
-		shownAt: now,
-		reverse: r.reverse,
-	}
+	r.showing = &slide{texture: r.uploading.texture, shownAt: now, reverse: r.reverse}
 	r.uploading = nil
 	r.reverse = !r.reverse
 }
@@ -212,11 +200,16 @@ func (r *Renderer) Draw(screen *ebiten.Image) {
 
 func (r *Renderer) drawSlide(screen *ebiten.Image, s *slide, now time.Time, brightness float64) {
 	duration := r.slideshow.interval + crossfadeDuration + panReserve
-	v := panView(s.texture.Bounds().Size(), r.overscan, now.Sub(s.shownAt).Seconds()/duration.Seconds(), s.reverse)
+	progress := now.Sub(s.shownAt).Seconds() / duration.Seconds()
+	distance := 0.0
+	if r.pan {
+		distance = panDistance * float64(r.screen.X)
+	}
+	v := panView(s.texture.Bounds().Size(), r.screen, distance, progress, s.reverse)
 
-	// The photo's place on screen stays fixed and the visible part of it moves.
-	// Moving the photo instead would stutter, because Ebitengine snaps screen
-	// positions to a third of a pixel. It doesn't snap texture positions.
+	// Always draw the whole screen, and move the photo by changing which texture
+	// positions that covers. Moving the drawn area instead would stutter, because
+	// Ebitengine snaps screen positions to a third of a pixel.
 	level := float32(brightness)
 	corner := func(x, y int, textureX, textureY float64) ebiten.Vertex {
 		return ebiten.Vertex{
@@ -227,15 +220,16 @@ func (r *Renderer) drawSlide(screen *ebiten.Image, s *slide, now time.Time, brig
 	}
 	screen.DrawTriangles(
 		[]ebiten.Vertex{
-			corner(s.place.Min.X, s.place.Min.Y, v.x0, v.y0),
-			corner(s.place.Max.X, s.place.Min.Y, v.x1, v.y0),
-			corner(s.place.Min.X, s.place.Max.Y, v.x0, v.y1),
-			corner(s.place.Max.X, s.place.Max.Y, v.x1, v.y1),
+			corner(0, 0, v.x0, v.y0),
+			corner(r.screen.X, 0, v.x1, v.y0),
+			corner(0, r.screen.Y, v.x0, v.y1),
+			corner(r.screen.X, r.screen.Y, v.x1, v.y1),
 		},
 		[]uint16{0, 1, 2, 1, 3, 2},
 		s.texture,
 		&ebiten.DrawTrianglesOptions{
 			Filter:         ebiten.FilterLinear,
+			Address:        ebiten.AddressClampToZero, // black around the photo
 			ColorScaleMode: ebiten.ColorScaleModePremultipliedAlpha,
 			// Adding the two photos keeps the brightness even through a crossfade.
 			Blend: ebiten.BlendLighter,

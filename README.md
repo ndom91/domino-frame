@@ -15,7 +15,7 @@ Images are stored under `images/<frame-id>` beside the executable. The frame ID,
 
 ## Options
 
-- `PAN=off` in the environment shows whole photos, without the pan. The pan keeps about 6% of each photo out of view.
+- `PAN=off` in the environment turns off the slow pan.
 - `-windowed` runs in a window, for development.
 - `-stats` logs the frame rate every 10 seconds.
 

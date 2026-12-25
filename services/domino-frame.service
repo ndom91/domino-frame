@@ -12,7 +12,7 @@ Environment=R2_BUCKET_NAME=your-bucket-name
 Environment=R2_ACCESS_KEY=access-key
 Environment=R2_SECRET_KEY=secret-key
 Environment=CF_ACCOUNT_ID=cf-account-id
-# Uncomment to show whole photos, without the slow pan.
+# Uncomment to turn off the slow pan.
 #Environment=PAN=off
 # Starting before the desktop is ready makes the app fail.
 ExecStartPre=/bin/sh -c 'until [ -S /tmp/.X11-unix/X0 ]; do sleep 0.5; done'
