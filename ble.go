@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"log"
 	"math/rand"
 	"os"
@@ -422,9 +423,11 @@ func (s *SetupServer) getConfigValue(key string) (any, bool) {
 
 // writeConfigFile writes the current configuration to disk
 func (s *SetupServer) writeConfigFile() error {
-	s.configMutex.RLock()
+	// Held through the write, so concurrent saves can't interleave on disk.
+	s.configMutex.Lock()
+	defer s.configMutex.Unlock()
+
 	data, err := json.MarshalIndent(s.configData, "", "  ")
-	s.configMutex.RUnlock()
 	if err != nil {
 		return fmt.Errorf("failed to marshal config: %v", err)
 	}
@@ -435,12 +438,14 @@ func (s *SetupServer) writeConfigFile() error {
 	}
 	exPath := filepath.Dir(ex)
 
-	err = os.WriteFile(exPath+"/config.json", data, 0600)
+	// An unreadable config makes the next start generate a new frame ID, which
+	// disconnects the frame from its photos.
+	err = writeFileAtomic(exPath+"/config.json", 0600, func(w io.Writer) error {
+		_, err := w.Write(data)
+		return err
+	})
 	if err != nil {
 		return fmt.Errorf("failed to write config file: %v", err)
-	}
-	if err := os.Chmod(exPath+"/config.json", 0600); err != nil {
-		return fmt.Errorf("failed to secure config file: %v", err)
 	}
 
 	log.Printf("Configuration saved to config.json")
