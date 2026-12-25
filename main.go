@@ -90,6 +90,11 @@ func (z *tapZone) CreateRenderer() fyne.WidgetRenderer {
 // where a pan of the same duration could never be.
 const crossfadeDuration = 1500 * time.Millisecond
 
+const (
+	s3ListTimeout     = 30 * time.Second
+	s3DownloadTimeout = 5 * time.Minute
+)
+
 func NewPhotoFrame(server *SetupServer) *PhotoFrame {
 	godotenv.Load()
 
@@ -469,7 +474,10 @@ func (pf *PhotoFrame) syncS3Images() error {
 		return pf.loadLocalImages()
 	}
 
-	result, err := pf.s3Client.ListObjectsV2(context.Background(), &s3.ListObjectsV2Input{
+	ctx, cancel := context.WithTimeout(context.Background(), s3ListTimeout)
+	defer cancel()
+
+	result, err := pf.s3Client.ListObjectsV2(ctx, &s3.ListObjectsV2Input{
 		Bucket: &pf.bucketName,
 		Prefix: &pf.frameId,
 	})
@@ -501,6 +509,13 @@ func (pf *PhotoFrame) syncS3Images() error {
 		}
 	}
 
+	// An empty listing is far more likely to be a server-side mistake than a
+	// deliberate wipe, and deleting everything would leave a blank frame.
+	if len(s3Images) == 0 {
+		log.Println("S3 returned no images, keeping local copies")
+		return pf.loadLocalImages()
+	}
+
 	// Remove local files that no longer exist in S3
 	files, err := os.ReadDir(pf.imagesDir)
 	if err != nil {
@@ -528,7 +543,10 @@ func (pf *PhotoFrame) isImageFile(filename string) bool {
 }
 
 func (pf *PhotoFrame) downloadS3Object(key, localPath string) error {
-	result, err := pf.s3Client.GetObject(context.TODO(), &s3.GetObjectInput{
+	ctx, cancel := context.WithTimeout(context.Background(), s3DownloadTimeout)
+	defer cancel()
+
+	result, err := pf.s3Client.GetObject(ctx, &s3.GetObjectInput{
 		Bucket: &pf.bucketName,
 		Key:    &key,
 	})
@@ -537,16 +555,12 @@ func (pf *PhotoFrame) downloadS3Object(key, localPath string) error {
 	}
 	defer result.Body.Close()
 
-	// Create local file
-	file, err := os.Create(localPath)
-	if err != nil {
+	// Sync skips files that already exist, so a partial download would never be
+	// repaired.
+	return writeFileAtomic(localPath, 0644, func(w io.Writer) error {
+		_, err := io.Copy(w, result.Body)
 		return err
-	}
-	defer file.Close()
-
-	// Copy S3 object to local file
-	_, err = io.Copy(file, result.Body)
-	return err
+	})
 }
 
 func (pf *PhotoFrame) loadLocalImages() error {
@@ -571,8 +585,7 @@ func (pf *PhotoFrame) loadLocalImages() error {
 	}
 
 	if len(pf.images) == 0 {
-		log.Printf("No images available, exiting")
-		os.Exit(0)
+		log.Printf("No images available yet, waiting for the next sync")
 	}
 	return nil
 }
@@ -595,16 +608,13 @@ func (pf *PhotoFrame) startSlideshow(interval time.Duration) {
 }
 
 func (pf *PhotoFrame) startS3Sync() {
-	// Initial sync
+	// One goroutine for both, so a slow initial sync can't overlap a periodic one.
+	syncTicker := time.NewTicker(10 * time.Minute)
 	go func() {
 		if err := pf.syncS3Images(); err != nil {
 			log.Printf("Initial S3 sync failed: %v", err)
 		}
-	}()
 
-	// Periodic sync every 10 minutes
-	syncTicker := time.NewTicker(10 * time.Minute)
-	go func() {
 		for range syncTicker.C {
 			log.Println("Starting periodic S3 sync...")
 			if err := pf.syncS3Images(); err != nil {
