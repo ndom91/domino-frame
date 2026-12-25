@@ -34,7 +34,7 @@ type Renderer struct {
 	stats     *frameStats
 
 	screen    image.Point
-	decoded   chan *image.RGBA // the most recently requested photo
+	decoded   chan *image.RGBA // delivers the most recently requested photo
 	uploading *upload
 	outgoing  *slide
 	showing   *slide
@@ -92,11 +92,11 @@ func (r *Renderer) Update() error {
 
 	// X11 turns taps into clicks, so this covers the touchscreen too.
 	if inpututil.IsMouseButtonJustPressed(ebiten.MouseButtonLeft) {
+		by := 1
 		if x, _ := ebiten.CursorPosition(); x < r.screen.X/2 {
-			r.step(now, -1)
-		} else {
-			r.step(now, 1)
+			by = -1
 		}
+		r.step(now, by)
 	}
 	switch {
 	case inpututil.IsKeyJustPressed(ebiten.KeyEscape):

@@ -16,7 +16,6 @@ help:
 	@echo "  test-docker   - Run tests in Docker, for macOS"
 	@echo "  clean         - Clean build artifacts"
 	@echo "  deploy        - Deploy ARM binary to Pi"
-	@echo "  ssh           - SSH into Pi"
 	@echo ""
 	@echo "Environment Variables:"
 	@echo "  PI_HOST=${PI_HOST}"
@@ -52,7 +51,8 @@ clean:
 # Deploy to Raspberry Pi
 deploy: build-arm
 	@echo "🚀 Deploying to Pi at ${PI_HOST}..."
-	@scp -q -i ~/.ssh/id_ndo4 ${BINARY_NAME}-arm ${PI_HOST}:${PI_TARGET_DIR}/${BINARY_NAME}
+	@scp -q -i ~/.ssh/id_ndo4 ${BINARY_NAME}-arm ${PI_HOST}:${PI_TARGET_DIR}/${BINARY_NAME}.new
+	@ssh -i ~/.ssh/id_ndo4 ${PI_HOST} 'mv ${PI_TARGET_DIR}/${BINARY_NAME}.new ${PI_TARGET_DIR}/${BINARY_NAME} && sudo systemctl restart ${BINARY_NAME}'
 	@echo "✅ Deployment complete"
 
 # Development helpers
@@ -64,7 +64,7 @@ dev-arm:
 
 # Quick development cycle
 dev: build-native
-	./${BINARY_NAME}
+	./${BINARY_NAME} -windowed
 
 # Check if we're in the flake environment
 check-env:

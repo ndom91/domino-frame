@@ -1,7 +1,9 @@
 .DS_Store
 .git
-fyne-cross
+.env
+config.json
+images
+result
 domino-frame
 domino-frame-arm
-photo-frame
-photo-frame-arm
+fyne-cross

@@ -48,85 +48,61 @@ type SetupServer struct {
 	config       *Config
 	onConfigured func() // called after new credentials are saved
 
-	adapter       *bluetooth.Adapter
 	advertisement *bluetooth.Advertisement
 	wifiCreds     *WiFiCredentials
 	frameConfig   *FrameConfig
-
-	wifiChar   bluetooth.Characteristic
-	configChar bluetooth.Characteristic
-	statusChar bluetooth.Characteristic
-	cmdChar    bluetooth.Characteristic
 }
 
 func NewSetupServer(config *Config) *SetupServer {
 	return &SetupServer{config: config}
 }
 
+// Start makes the frame visible to the web app and ready for setup.
 func (s *SetupServer) Start() error {
-	s.adapter = bluetooth.DefaultAdapter
-
-	err := s.adapter.Enable()
-	if err != nil {
-		return fmt.Errorf("failed to enable BLE adapter: %v", err)
+	adapter := bluetooth.DefaultAdapter
+	if err := adapter.Enable(); err != nil {
+		return fmt.Errorf("enable adapter: %w", err)
 	}
 
-	err = s.adapter.AddService(&bluetooth.Service{
+	writable := func(id bluetooth.UUID, handle func([]byte)) bluetooth.CharacteristicConfig {
+		return bluetooth.CharacteristicConfig{
+			UUID:  id,
+			Flags: bluetooth.CharacteristicWritePermission,
+			WriteEvent: func(_ bluetooth.Connection, _ int, value []byte) {
+				handle(value)
+			},
+		}
+	}
+	err := adapter.AddService(&bluetooth.Service{
 		UUID: photoFrameServiceUUID,
 		Characteristics: []bluetooth.CharacteristicConfig{
+			writable(wifiCredentialsUUID, s.handleWiFiCredentials),
+			writable(frameConfigUUID, s.handleFrameConfig),
+			writable(commandUUID, s.handleCommand),
 			{
-				Handle: &s.wifiChar,
-				UUID:   wifiCredentialsUUID,
-				Flags:  bluetooth.CharacteristicWritePermission,
-				WriteEvent: func(client bluetooth.Connection, offset int, value []byte) {
-					s.handleWiFiCredentials(value)
-				},
-			},
-			{
-				Handle: &s.configChar,
-				UUID:   frameConfigUUID,
-				Flags:  bluetooth.CharacteristicWritePermission,
-				WriteEvent: func(client bluetooth.Connection, offset int, value []byte) {
-					s.handleFrameConfig(value)
-				},
-			},
-			{
-				Handle: &s.statusChar,
-				UUID:   setupStatusUUID,
-				Value:  []byte("Ready for setup"),
-				Flags:  bluetooth.CharacteristicReadPermission,
-			},
-			{
-				Handle: &s.cmdChar,
-				UUID:   commandUUID,
-				Flags:  bluetooth.CharacteristicWritePermission,
-				WriteEvent: func(client bluetooth.Connection, offset int, value []byte) {
-					s.handleCommand(value)
-				},
+				UUID:  setupStatusUUID,
+				Value: []byte("Ready for setup"),
+				Flags: bluetooth.CharacteristicReadPermission,
 			},
 		},
 	})
 	if err != nil {
-		return fmt.Errorf("failed to add service: %v", err)
+		return fmt.Errorf("add service: %w", err)
 	}
 
-	// Start advertising
-	adv := s.adapter.DefaultAdvertisement()
-	s.advertisement = adv
-	err = adv.Configure(bluetooth.AdvertisementOptions{
-		LocalName:    "DominoFrame-" + s.config.FrameID(),
+	name := "DominoFrame-" + s.config.FrameID()
+	s.advertisement = adapter.DefaultAdvertisement()
+	err = s.advertisement.Configure(bluetooth.AdvertisementOptions{
+		LocalName:    name,
 		ServiceUUIDs: []bluetooth.UUID{photoFrameServiceUUID},
 	})
 	if err != nil {
-		return fmt.Errorf("failed to configure advertisement: %v", err)
+		return fmt.Errorf("configure advertisement: %w", err)
 	}
-
-	err = adv.Start()
-	if err != nil {
-		return fmt.Errorf("failed to start advertisement: %v", err)
+	if err := s.advertisement.Start(); err != nil {
+		return fmt.Errorf("start advertisement: %w", err)
 	}
-
-	log.Printf("BLE GATT server started, advertising as DominoFrame-%s", s.config.FrameID())
+	log.Printf("BLE setup started, advertising as %s", name)
 	return nil
 }
 
@@ -177,7 +153,8 @@ func (s *SetupServer) handleCommand(data []byte) {
 	case "reset":
 		s.wifiCreds, s.frameConfig = nil, nil
 	case "test_wifi":
-		if err := exec.Command("ping", "-c", "1", "-W", "3", "1.1.1.1").Run(); err != nil {
+		// Succeeds if any of the three gets a reply; a single one is easily lost.
+		if err := exec.Command("ping", "-c", "3", "-i", "0.2", "-W", "3", "1.1.1.1").Run(); err != nil {
 			log.Println("WiFi test failed: no internet")
 			return
 		}
@@ -215,38 +192,28 @@ func (s *SetupServer) completeSetup() error {
 	return nil
 }
 
+// connectToWiFi joins the network through NetworkManager.
 func (s *SetupServer) connectToWiFi() error {
-	// Use NetworkManager CLI (nmcli) - more reliable than wpa_cli
-	// First, check if the network already exists
-	cmd := exec.Command("sudo", "nmcli", "connection", "show", s.wifiCreds.SSID)
-	if err := cmd.Run(); err == nil {
-		// Connection exists, just modify it
-		cmd = exec.Command("sudo", "nmcli", "connection", "modify", s.wifiCreds.SSID,
-			"wifi-sec.psk", s.wifiCreds.Password)
-		if err := cmd.Run(); err != nil {
-			return fmt.Errorf("failed to modify existing connection: %v", err)
-		}
-	} else {
-		// Create new connection
-		cmd = exec.Command("sudo", "nmcli", "device", "wifi", "connect", s.wifiCreds.SSID,
-			"password", s.wifiCreds.Password)
-		if err := cmd.Run(); err != nil {
-			return fmt.Errorf("failed to connect to WiFi: %v", err)
-		}
+	ssid, password := s.wifiCreds.SSID, s.wifiCreds.Password
+	nmcli := func(args ...string) *exec.Cmd {
+		return exec.Command("sudo", append([]string{"nmcli"}, args...)...)
 	}
 
-	// Wait a moment for connection to establish
-	time.Sleep(3 * time.Second)
+	if nmcli("connection", "show", ssid).Run() == nil { // already known
+		if err := nmcli("connection", "modify", ssid, "wifi-sec.psk", password).Run(); err != nil {
+			return fmt.Errorf("update password: %w", err)
+		}
+	} else if err := nmcli("device", "wifi", "connect", ssid, "password", password).Run(); err != nil {
+		return err
+	}
 
-	// Verify connection
-	cmd = exec.Command("sudo", "nmcli", "-t", "-f", "ACTIVE,SSID", "dev", "wifi")
-	output, err := cmd.Output()
+	time.Sleep(3 * time.Second) // let the connection settle
+	output, err := nmcli("-t", "-f", "ACTIVE,SSID", "dev", "wifi").Output()
 	if err != nil {
-		return fmt.Errorf("failed to verify connection: %v", err)
+		return fmt.Errorf("check connection: %w", err)
 	}
-
-	if !slices.Contains(strings.Split(string(output), "\n"), "yes:"+s.wifiCreds.SSID) {
-		return errors.New("connection verification failed")
+	if !slices.Contains(strings.Split(string(output), "\n"), "yes:"+ssid) {
+		return errors.New("not connected")
 	}
 	return nil
 }

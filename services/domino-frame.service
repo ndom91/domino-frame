@@ -1,7 +1,7 @@
 [Unit]
 Description=Domino Frame Application
-After=graphical-session.target
-Wants=graphical-session.target
+After=display-manager.service
+Wants=display-manager.service
 
 [Service]
 Type=simple
@@ -21,4 +21,4 @@ Restart=always
 RestartSec=5
 
 [Install]
-WantedBy=graphical-session.target
+WantedBy=graphical.target
